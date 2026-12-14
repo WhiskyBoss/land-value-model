@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>地價模型 Land Value Model</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#171208;color:#f3ead8}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#e8b64c}
+.sub{color:#cbbd9c;line-height:1.6}.wrap{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#241b0e;border:1px solid #4a3a1c;border-radius:16px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+label{font-size:13px;color:#d8c9a3;display:grid;gap:5px}input[type=range]{width:100%;accent-color:#e8b64c}
+button{background:#8a6420;color:#fff8ea;border:1px solid #e8b64c;border-radius:10px;padding:9px 12px;font-size:15px;cursor:pointer;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:9px;align-items:center}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#1a1309;border-radius:12px;padding:12px}.stat b{display:block;font-size:23px;color:#f0c96a}.stat small{color:#b3a37f}
+canvas{width:100%;height:auto;background:#fbf6ea;border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px;overflow-x:auto;display:block}th,td{padding:7px 8px;border-bottom:1px solid #4a3a1c;text-align:right;white-space:nowrap}th{color:#f0c96a}
+.note{font-size:13px;color:#cbbd9c;line-height:1.7}footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:#a08f68;font-size:12px;line-height:1.7}
+.badge{display:inline-block;background:#4a3a1c;color:#f0c96a;border-radius:999px;padding:2px 10px;font-size:12px}
+</style></head><body>
+<header><h1>🏙️ 地價<span>模型</span></h1>
+<p class="sub">Land Value Model — Alonso–Muth–Mills 競租（bid-rent）均衡：家戶在「通勤成本 vs 居住空間」間取捨，地租梯度與人口密度隨距市中心距離衰減；再以特徵價格（hedonic）迴歸，從合成交易資料反推各屬性價格。<span class="badge">合成範例資料・示意</span></p></header>
+<div class="wrap">
+<section class="card"><h2>① 競租均衡參數</h2><div class="grid">
+<label>家戶年所得 Y（萬元）<span id="yVal"></span><input id="income" type="range" min="60" max="300" step="5" value="120"></label>
+<label>通勤成本 t（萬元/km/年）<span id="tVal"></span><input id="tcost" type="range" min="0.5" max="8" step="0.1" value="3.2"></label>
+<label>非住宅消費份額 α <span id="aVal"></span><input id="alpha" type="range" min="0.5" max="0.9" step="0.01" value="0.8"></label>
+<label>人口 N（萬戶）<span id="nVal"></span><input id="pop" type="range" min="5" max="200" step="5" value="100"></label>
+<label>農業地租 p<sub>A</sub>（萬元/坪/年）<span id="paVal"></span><input id="pagri" type="range" min="0.02" max="0.6" step="0.01" value="0.25"></label>
+</div><p class="note" id="eqMsg"></p></section>
+
+<section class="card"><div class="stats" id="stats"></div>
+<canvas id="chart1" width="980" height="460" style="margin-top:12px"></canvas>
+<p class="note">左軸（金）：單位地租競租曲線 p(r)；右軸（藍）：人口密度 D(r)=1/q(r)。市中心地租最高、基地最小、密度最高；至都市邊界 R̄ 處地租降至農業地租，城市結束。提高通勤成本使梯度變陡、城市收縮；人口增加則推升整條競租曲線並擴張邊界——均衡由「人口積分 = N」與「p(R̄)=p<sub>A</sub>」聯立，以二分法解出均衡效用水準 ū。</p></section>
+
+<section class="card"><h2>② 特徵價格迴歸（合成交易）</h2><div class="grid">
+<label>樣本數 <span id="sVal"></span><input id="nsamp" type="range" min="60" max="600" step="20" value="300"></label>
+<label>雜訊 σ（對數價格）<span id="noiseVal"></span><input id="noise" type="range" min="0" max="0.5" step="0.01" value="0.12"></label>
+<label>隨機種子 <span id="seedVal"></span><input id="seed" type="range" min="1" max="99" step="1" value="7"></label>
+</div>
+<div class="row" style="margin-top:12px"><button id="regen">重新產生合成交易並估計</button></div>
+<div class="stats" id="hstats" style="margin-top:12px"></div>
+<canvas id="chart2" width="980" height="440" style="margin-top:12px"></canvas>
+<div id="htable" style="margin-top:12px"></div>
+<p class="note">真實資料生成過程（DGP）：ln(總價) = 5.90 −0.085·距CBD(km) +0.62·ln(坪數) +0.055·房數 −0.011·屋齡 +0.14·近捷運 +0.07·近公園 + ε。以 OLS（正規方程式 + Gauss–Jordan 求逆）估計，附標準誤與 t 值；散點圖為距 CBD vs 每坪價格（對數），紅線為控制其他屬性後的距離梯度。樣本愈大、雜訊愈小，估計愈接近真值。</p></section>
+</div>
+<footer>免責聲明：本頁為非營利教育用途之教學模型。所有交易資料皆為程式合成之範例／示意資料，並非真實市場行情；模型結果不構成投資建議（非投資建議）、估價意見或購屋決策依據，實際不動產價格請洽專業估價師與官方實價登錄資料。</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+function rng(seed){let s=(seed*2654435761)>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}}
+function gauss(rand){let u=0,v=0;while(!u)u=rand();while(!v)v=rand();
+ return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+// ---- Alonso-Muth-Mills ----
+// u = z^alpha * q^(1-alpha); budget z + p q = Y - t r = M
+// bid rent for utility ubar: p(r) = (1-alpha) * ( M * alpha^alpha / ubar )^(1/(1-alpha))
+function bidRent(r,par,ubar){const M=par.Y-par.t*r;if(M<=0)return 0;
+ return (1-par.alpha)*Math.pow(M*Math.pow(par.alpha,par.alpha)/ubar,1/(1-par.alpha))}
+function lotSize(r,par,ubar){const M=par.Y-par.t*r,p=bidRent(r,par,ubar);
+ return p>0?(1-par.alpha)*M/p:Infinity}          // q(r), in 坪 if p is 萬元/坪
+function density(r,par,ubar){const q=lotSize(r,par,ubar);return q>0&&isFinite(q)?1/q:0} // 戶/坪
+// city fringe: p(R)=pA  =>  M(R) = ubar/alpha^alpha * (pA/(1-alpha))^(1-alpha)
+function fringe(par,ubar){const MR=ubar/Math.pow(par.alpha,par.alpha)*
+  Math.pow(par.pA/(1-par.alpha),1-par.alpha);return (par.Y-MR)/par.t}
+// population (戶) integrating density over disc; 1 km^2 = 302500 坪
+const PING_PER_KM2=302500;
+// density(r)=coeff*(Y-t r)^gamma, gamma=alpha/(1-alpha): integral is analytic
+function population(par,ubar){const R=fringe(par,ubar);if(R<=0)return 0;
+ const gamma=par.alpha/(1-par.alpha);
+ const coeff=Math.pow(Math.pow(par.alpha,par.alpha)/ubar,1/(1-par.alpha));
+ const F=u=>par.Y*Math.pow(u,gamma+1)/(gamma+1)-Math.pow(u,gamma+2)/(gamma+2);
+ const uR=par.Y-par.t*R;
+ return 2*Math.PI*coeff*(F(par.Y)-F(Math.max(uR,0)))/(par.t*par.t)*PING_PER_KM2}
+// Solve equilibrium ubar s.t. population = N (population decreasing in ubar)
+function solveEquilibrium(par){
+ let lo=1e-6,hi=1e4;
+ // ensure bracketing: pop(lo) huge, pop(hi) ~ 0
+ for(let it=0;it<100;it++){const mid=Math.sqrt(lo*hi);
+   if(population(par,mid)>par.N)lo=mid;else hi=mid}
+ const ubar=Math.sqrt(lo*hi),R=fringe(par,ubar);
+ return{ubar,R,p0:bidRent(0,par,ubar),pR:bidRent(R,par,ubar),
+   popCheck:population(par,ubar),q0:lotSize(0,par,ubar),qR:lotSize(R,par,ubar),
+   d0:density(0,par,ubar)*PING_PER_KM2}} // 戶/km^2 at centre
+// rent gradient: d ln p / dr = -(1/(1-alpha)) * t / M
+function rentGradient(r,par){const M=par.Y-par.t*r;return M>0?-(1/(1-par.alpha))*par.t/M:NaN}
+
+// ---- Hedonic OLS ----
+const TRUE_BETA=[5.90,-0.085,0.62,0.055,-0.011,0.14,0.07];
+const NAMES=["截距","距CBD (km)","ln(坪數)","房數","屋齡 (年)","近捷運 (0/1)","近公園 (0/1)"];
+function generateTransactions(n,sigma,seed){
+ const rand=rng(seed);const rows=[];
+ for(let i=0;i<n;i++){
+  const dist=Math.min(30,-Math.log(1-rand()*0.98)*7);       // km, right-skewed
+  const area=Math.exp(3.1+0.45*gauss(rand));                 // 坪
+  const rooms=Math.max(1,Math.min(6,Math.round(area/11+gauss(rand)*0.7)));
+  const age=Math.max(0,Math.round(rand()*40));
+  const mrt=rand()<Math.exp(-dist/9)?1:0;
+  const park=rand()<0.35?1:0;
+  const x=[1,dist,Math.log(area),rooms,age,mrt,park];
+  const logP=x.reduce((s,v,j)=>s+v*TRUE_BETA[j],0)+sigma*gauss(rand);
+  rows.push({x,dist,area,rooms,age,mrt,park,logP,price:Math.exp(logP)})}
+ return rows}
+function invert(A){const n=A.length;const M=A.map((row,i)=>[...row,...Array.from({length:n},(_,j)=>i===j?1:0)]);
+ for(let c=0;c<n;c++){let piv=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;
+   if(Math.abs(M[piv][c])<1e-12)throw new Error("singular matrix");
+   [M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c];
+   for(let j=0;j<2*n;j++)M[c][j]/=d;
+   for(let r=0;r<n;r++){if(r===c)continue;const f=M[r][c];
+     for(let j=0;j<2*n;j++)M[r][j]-=f*M[c][j]}}
+ return M.map(row=>row.slice(n))}
+function ols(rows){
+ const k=rows[0].x.length,n=rows.length;
+ const XtX=Array.from({length:k},()=>new Array(k).fill(0)),Xty=new Array(k).fill(0);
+ for(const r of rows)for(let i=0;i<k;i++){Xty[i]+=r.x[i]*r.logP;
+   for(let j=0;j<k;j++)XtX[i][j]+=r.x[i]*r.x[j]}
+ const inv=invert(XtX);
+ const beta=inv.map(row=>row.reduce((s,v,j)=>s+v*Xty[j],0));
+ const ybar=rows.reduce((s,r)=>s+r.logP,0)/n;let ssr=0,sst=0;
+ const fitted=rows.map(r=>{const f=r.x.reduce((s,v,j)=>s+v*beta[j],0);
+   ssr+=(r.logP-f)**2;sst+=(r.logP-ybar)**2;return f});
+ const sigma2=n>k?ssr/(n-k):0;
+ const se=beta.map((_,i)=>Math.sqrt(Math.max(0,sigma2*inv[i][i])));
+ return{beta,se,t:beta.map((b,i)=>se[i]>0?b/se[i]:Infinity),
+   r2:sst>0?1-ssr/sst:0,sigmaHat:Math.sqrt(sigma2),n,k,fitted,
+   resid:rows.map((r,i)=>r.logP-fitted[i])}}
+
+let state={};
+function params(){return{Y:+$("income").value,t:+$("tcost").value,alpha:+$("alpha").value,
+ N:+$("pop").value*10000,pA:+$("pagri").value}}
+function drawChart1(par,eq){
+ const cv=$("chart1");let ctx=null;try{ctx=cv&&cv.getContext?cv.getContext("2d"):null}catch(e){}
+ if(!ctx)return;const W=cv.width,H=cv.height,pL=64,pR=64,pT=26,pB=42;
+ const R=Math.max(eq.R,0.1),pmax=eq.p0*1.08,dmax=eq.d0*1.08;
+ const X=r=>pL+(W-pL-pR)*r/(R*1.12),Yp=p=>pT+(H-pT-pB)*(1-p/pmax),Yd=d=>pT+(H-pT-pB)*(1-d/dmax);
+ ctx.clearRect(0,0,W,H);ctx.fillStyle="#fbf6ea";ctx.fillRect(0,0,W,H);
+ ctx.font="12px system-ui";ctx.strokeStyle="#ddd2b8";
+ for(let i=0;i<=4;i++){const y=pT+(H-pT-pB)*i/4;ctx.beginPath();ctx.moveTo(pL,y);ctx.lineTo(W-pR,y);ctx.stroke()}
+ ctx.fillStyle="#8a6420";ctx.fillText("地租 p(r) 萬元/坪/年",pL,16);
+ ctx.fillStyle="#1565c0";ctx.fillText("密度 戶/km²",W-pR-70,16);
+ ctx.fillStyle="#5a4a28";
+ for(let r=0;r<=R*1.1;r+=Math.max(1,Math.round(R/6)))ctx.fillText(r.toFixed(0)+"km",X(r)-12,H-16);
+ // density area
+ ctx.beginPath();ctx.moveTo(X(0),Yd(0));
+ for(let i=0;i<=120;i++){const r=R*i/120;ctx.lineTo(X(r),Yd(density(r,par,eq.ubar)*PING_PER_KM2))}
+ ctx.lineTo(X(R),Yd(0));ctx.closePath();ctx.fillStyle="rgba(21,101,192,.18)";ctx.fill();
+ ctx.strokeStyle="#1565c0";ctx.lineWidth=2;ctx.beginPath();
+ for(let i=0;i<=120;i++){const r=R*i/120;const x=X(r),y=Yd(density(r,par,eq.ubar)*PING_PER_KM2);
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.stroke();
+ // bid rent
+ ctx.strokeStyle="#b07d1e";ctx.lineWidth=3;ctx.beginPath();
+ for(let i=0;i<=120;i++){const r=R*i/120;const x=X(r),y=Yp(bidRent(r,par,eq.ubar));
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.stroke();ctx.lineWidth=1;
+ // agricultural rent + fringe
+ ctx.setLineDash([5,4]);ctx.strokeStyle="#7a9a4d";ctx.beginPath();
+ ctx.moveTo(pL,Yp(par.pA));ctx.lineTo(W-pR,Yp(par.pA));ctx.stroke();
+ ctx.strokeStyle="#a33";ctx.beginPath();ctx.moveTo(X(R),pT);ctx.lineTo(X(R),H-pB);ctx.stroke();
+ ctx.setLineDash([]);ctx.fillStyle="#a33";ctx.fillText("邊界 R̄="+R.toFixed(1)+"km",X(R)-30,pT+12);
+ ctx.fillStyle="#5a7a35";ctx.fillText("pA 農業地租",W-pR-86,Yp(par.pA)-6)}
+function drawChart2(rows,fit){
+ const cv=$("chart2");let ctx=null;try{ctx=cv&&cv.getContext?cv.getContext("2d"):null}catch(e){}
+ if(!ctx)return;const W=cv.width,H=cv.height,pL=58,pR=18,pT=24,pB=42;
+ const xs=rows.map(r=>r.dist),ys=rows.map(r=>r.logP-Math.log(r.area));
+ const xmax=Math.max(...xs)*1.05,ymin=Math.min(...ys)-0.15,ymax=Math.max(...ys)+0.15;
+ const X=v=>pL+(W-pL-pR)*v/xmax,Y=v=>pT+(H-pT-pB)*(1-(v-ymin)/(ymax-ymin));
+ ctx.clearRect(0,0,W,H);ctx.fillStyle="#fbf6ea";ctx.fillRect(0,0,W,H);
+ ctx.font="12px system-ui";ctx.fillStyle="#5a4a28";
+ ctx.fillText("ln(每坪價格 萬元) vs 距 CBD (km) — 合成範例資料",pL,15);
+ for(let d=0;d<=xmax;d+=5)ctx.fillText(d.toFixed(0),X(d)-4,H-16);
+ ctx.fillStyle="rgba(138,100,32,.55)";
+ rows.forEach((r,i)=>{ctx.beginPath();ctx.arc(X(r.dist),Y(ys[i]),2.6,0,7);ctx.fill()});
+ // partial gradient line through means with estimated distance coefficient
+ const mx=xs.reduce((a,b)=>a+b,0)/xs.length,my=ys.reduce((a,b)=>a+b,0)/ys.length;
+ ctx.strokeStyle="#c62828";ctx.lineWidth=2.5;ctx.beginPath();
+ ctx.moveTo(X(0),Y(my+fit.beta[1]*(0-mx)));ctx.lineTo(X(xmax),Y(my+fit.beta[1]*(xmax-mx)));ctx.stroke();
+ ctx.lineWidth=1;ctx.fillStyle="#c62828";
+ ctx.fillText("距離梯度 β̂="+fit.beta[1].toFixed(3)+" /km",pL+8,pT+16)}
+function refresh(){
+ const par=params(),eq=solveEquilibrium(par);
+ $("yVal").textContent=par.Y+" 萬";$("tVal").textContent=par.t.toFixed(1);
+ $("aVal").textContent=par.alpha.toFixed(2);$("nVal").textContent=$("pop").value+" 萬戶";
+ $("paVal").textContent=par.pA.toFixed(2);
+ $("eqMsg").textContent=`均衡效用 ū=${eq.ubar.toFixed(2)}（由人口積分反解，驗算人口 ${(eq.popCheck/10000).toFixed(1)} 萬戶）；中心地租梯度 dlnp/dr=${(rentGradient(0,par)*100).toFixed(1)}%/km。`;
+ $("stats").innerHTML=[
+  ["都市半徑 R̄",eq.R.toFixed(1)+" km","p(R̄)=pA="+eq.pR.toFixed(3)],
+  ["中心地租 p(0)",eq.p0.toFixed(2)+" 萬/坪/年","邊界 "+par.pA.toFixed(2)],
+  ["中心基地 q(0)",eq.q0.toFixed(1)+" 坪/戶","邊界 "+eq.qR.toFixed(0)+" 坪/戶"],
+  ["中心密度",Math.round(eq.d0).toLocaleString()+" 戶/km²","隨距離衰減"],
+  ["中心房租支出",(eq.p0*eq.q0).toFixed(1)+" 萬/年","占所得 "+Math.round(eq.p0*eq.q0/par.Y*100)+"%"],
+  ["邊界通勤成本",(par.t*eq.R).toFixed(1)+" 萬/年","占所得 "+Math.round(par.t*eq.R/par.Y*100)+"%"]
+ ].map(s=>`<div class="stat"><small>${s[0]}</small><b>${s[1]}</b><small>${s[2]}</small></div>`).join("");
+ drawChart1(par,eq);
+ const rows=generateTransactions(+$("nsamp").value,+$("noise").value,+$("seed").value);
+ const fit=ols(rows);
+ $("sVal").textContent=$("nsamp").value;$("noiseVal").textContent=(+$("noise").value).toFixed(2);
+ $("seedVal").textContent=$("seed").value;
+ const meanP=rows.reduce((s,r)=>s+r.price,0)/rows.length;
+ $("hstats").innerHTML=[
+  ["R²",fit.r2.toFixed(3),"n="+fit.n],
+  ["σ̂ 殘差",fit.sigmaHat.toFixed(3),"真值 σ="+ (+$("noise").value).toFixed(2)],
+  ["平均總價（合成）",Math.round(meanP).toLocaleString()+" 萬","範例/示意"],
+  ["近捷運溢價",((Math.exp(fit.beta[5])-1)*100).toFixed(1)+"%","真值 "+((Math.exp(TRUE_BETA[5])-1)*100).toFixed(1)+"%"]
+ ].map(s=>`<div class="stat"><small>${s[0]}</small><b>${s[1]}</b><small>${s[2]}</small></div>`).join("");
+ $("htable").innerHTML="<table><tr><th>變數</th><th>真值 β</th><th>估計 β̂</th><th>標準誤</th><th>t 值</th><th>判讀</th></tr>"+
+  NAMES.map((nm,i)=>`<tr><td style="text-align:left">${nm}</td><td>${TRUE_BETA[i].toFixed(3)}</td><td>${fit.beta[i].toFixed(3)}</td><td>${fit.se[i].toFixed(3)}</td><td>${fit.t[i].toFixed(1)}</td><td>${Math.abs(fit.t[i])>2?"顯著":"不顯著"}</td></tr>`).join("")+"</table>";
+ drawChart2(rows,fit);
+ state={par,eq,rows,fit}}
+["income","tcost","alpha","pop","pagri","nsamp","noise","seed"].forEach(id=>{
+ $(id).addEventListener("input",refresh);$(id).addEventListener("change",refresh)});
+$("regen").onclick=()=>{$("seed").value=1+Math.floor(Math.random()*99);refresh()};
+refresh();
+window.__app={bidRent,lotSize,density,fringe,population,solveEquilibrium,rentGradient,
+ generateTransactions,ols,invert,TRUE_BETA,get state(){return state},refresh};
+</script></body></html>
